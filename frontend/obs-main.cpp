@@ -115,8 +115,7 @@ static void LogString(fstream &logFile, const char *timeString, char *str, int l
 	logFile << msg << endl;
 	logfile_mutex.unlock();
 
-	QMetaObject::invokeMethod(App(), "addLogLine", Qt::QueuedConnection, Q_ARG(int, log_level),
-				  Q_ARG(QString, QString(msg.c_str())));
+	QMetaObject::invokeMethod(App(), &OBSApp::addLogLine, Qt::QueuedConnection, log_level, QString(msg.c_str()));
 }
 
 static inline void LogStringChunk(fstream &logFile, char *str, int log_level)
@@ -163,9 +162,11 @@ static inline bool too_many_repeated_entries(fstream &logFile, const char *msg, 
 	static mutex log_mutex;
 	static const char *last_msg_ptr = nullptr;
 	static int last_char_sum = 0;
+	static size_t last_len = 0;
 	static int rep_count = 0;
 
 	int new_sum = sum_chars(output_str);
+	size_t new_len = strlen(output_str);
 
 	lock_guard<mutex> guard(log_mutex);
 
@@ -178,6 +179,8 @@ static inline bool too_many_repeated_entries(fstream &logFile, const char *msg, 
 		if (diff < MAX_CHAR_VARIATION) {
 			return (rep_count++ >= MAX_REPEATED_LINES);
 		}
+	} else if (last_len == new_len && last_char_sum == new_sum) {
+		return (rep_count++ >= MAX_REPEATED_LINES);
 	}
 
 	if (rep_count > MAX_REPEATED_LINES) {
@@ -187,6 +190,7 @@ static inline bool too_many_repeated_entries(fstream &logFile, const char *msg, 
 
 	last_msg_ptr = msg;
 	last_char_sum = new_sum;
+	last_len = new_len;
 	rep_count = 0;
 
 	return false;
@@ -846,11 +850,6 @@ static bool vc_runtime_outdated()
 
 static void set_process_mitigation_policies()
 {
-	// DLL planting protection - prefer system32 images
-	PROCESS_MITIGATION_IMAGE_LOAD_POLICY policy = {};
-	policy.PreferSystem32Images = 1;
-	SetProcessMitigationPolicy(ProcessImageLoadPolicy, &policy, sizeof(policy));
-
 	PROCESS_MITIGATION_DEP_POLICY dep = {0};
 	dep.DisableAtlThunkEmulation = 1;
 	dep.Enable = 1;
@@ -894,7 +893,7 @@ int main(int argc, char *argv[])
 		struct sigaction signalHandler{};
 		signalHandler.sa_handler = callback;
 		sigemptyset(&signalHandler.sa_mask);
-		signalHandler.sa_flags = 0;
+		signalHandler.sa_flags = SA_RESTART;
 
 		sigaction(signal, &signalHandler, nullptr);
 	};
